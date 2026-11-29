@@ -1,0 +1,12 @@
+model,hot (extrapolation),random,ratio,hot_bias
+LightGBM mono (naive),4.374,4.102,1.066,-0.208
+LightGBM mono (AT only),4.481,3.105,1.443,1.721
+LightGBM,4.746,3.092,1.535,2.383
+Poly-3 Ridge,4.747,4.215,1.126,-0.73
+Poly-2 Ridge,4.928,4.315,1.142,-1.782
+Random forest,4.95,3.299,1.5,2.789
+MLP,4.998,3.929,1.272,-1.837
+Linear + physics,5.132,4.414,1.163,-2.071
+SVR (RBF),5.868,4.031,1.456,0.2
+kNN (k=7),5.916,3.743,1.58,3.366
+Linear,6.241,4.602,1.356,-3.958

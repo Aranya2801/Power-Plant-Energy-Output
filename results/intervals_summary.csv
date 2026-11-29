@@ -1,0 +1,7 @@
+setting,method,coverage,coverage_sd,width
+hot (shift),CQR,0.654,0.021,9.781
+hot (shift),Quantile LGBM (uncalibrated),0.483,0.024,6.989
+hot (shift),Split conformal,0.64,0.017,9.308
+random,CQR,0.9,0.009,11.053
+random,Quantile LGBM (uncalibrated),0.754,0.01,8.359
+random,Split conformal,0.896,0.013,9.405

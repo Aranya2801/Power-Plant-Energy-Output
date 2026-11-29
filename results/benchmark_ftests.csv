@@ -1,0 +1,12 @@
+model,vs,delta_RMSE,F,p_value
+XGBoost,LightGBM,0.0047,0.6843,0.7154
+HistGB,LightGBM,0.0122,0.9526,0.5589
+Random forest,LightGBM,0.1763,282.6445,0.0
+Extra trees,LightGBM,0.2085,33.6039,0.0006
+Bagged trees,LightGBM,0.4757,976.983,0.0
+kNN (k=7),LightGBM,0.6266,319.7585,0.0
+MLP,LightGBM,0.7238,250.9582,0.0
+SVR (RBF),LightGBM,0.7862,1080.3441,0.0
+Poly-3 Ridge,LightGBM,0.9394,1275.945,0.0
+Poly-2 Ridge,LightGBM,1.035,999.577,0.0
+Linear,LightGBM,1.3276,808.3933,0.0
