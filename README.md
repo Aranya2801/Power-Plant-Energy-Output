@@ -1,476 +1,165 @@
-<div align="center">
+# Power Plant Energy Output
 
-# ⚡ Power-Plant-Energy-Output
+Predicting the net hourly electrical output (PE, in MW) of a combined cycle power plant from four ambient readings: temperature (AT), exhaust vacuum (V), ambient pressure (AP) and relative humidity (RH).
 
-### Advanced Machine Learning System for Combined Cycle Power Plant Energy Prediction
+The dataset is the UCI *Combined Cycle Power Plant* set (Tüfekci, 2014). It has 9,568 hourly averages from a plant running at full load between 2006 and 2011. Lots of people have fit models to it. Most stop at "XGBoost gets R² = 0.96", so I wanted to ask a few more interesting questions:
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.4+-F7931E?style=for-the-badge&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
-[![XGBoost](https://img.shields.io/badge/XGBoost-2.0+-blue?style=for-the-badge)](https://xgboost.readthedocs.io)
-[![LightGBM](https://img.shields.io/badge/LightGBM-4.0+-green?style=for-the-badge)](https://lightgbm.readthedocs.io)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.32+-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-24%20passed-brightgreen?style=for-the-badge)](tests/)
-[![Code Style](https://img.shields.io/badge/code%20style-black-000000?style=for-the-badge)](https://github.com/psf/black)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=for-the-badge)](CONTRIBUTING.md)
+1. How much better than the original paper can we actually do, **measured the same way** and with a significance test instead of eyeballing a table?
+2. Do features derived from thermodynamics (humid-air density) help, and for which kinds of model?
+3. What happens on days **hotter than anything in the training data**? That is exactly when an operator most needs a good forecast.
+4. Can we put honest error bars on a prediction, and when do they stop being honest?
 
-<br/>
+## Main findings
 
-> **A production-grade, end-to-end machine learning platform that predicts the net hourly electrical energy output (MW) of a Combined Cycle Power Plant using ambient environmental sensors — with SHAP explainability, REST API, interactive dashboard, Docker, and automated CI/CD.**
+- **Gradient boosting beats the paper's best model by about 15%.** Under the paper's 5×2 cross-validation, LightGBM gets RMSE 3.23 MW vs 3.79 MW for Tüfekci's bagged REP trees. LightGBM, XGBoost and sklearn's HistGB are statistically indistinguishable (p > 0.5). All three are significantly better than random forest and everything else (p < 0.001).
+- **The physics feature helps smooth models and hurts tree ensembles.** Adding air density lowers linear regression RMSE by 4% (p < 0.001). It makes random forest 3.7% *worse*. My explanation: density is almost a function of AT, so random forest's feature subsampling spends splits on a redundant copy of the same information.
+- **Marginal correlations are misleading here.** RH correlates *positively* with output (r = +0.39), but its partial effect is slightly *negative*. Humid hours tend to be cool hours. In the same way, V's strong negative correlation (−0.87) mostly reflects AT, since the two correlate at 0.84.
+- **Every model degrades on unseen hot days, and the trees fail in a systematic way.** Trained on the coolest 80% of hours and tested on the hottest 20%, LightGBM's RMSE goes from 3.09 to 4.75. It over-predicts by +2.4 MW on average, and the error grows with temperature, because a tree can't predict values below the lowest output it saw in training.
+- **A single physically justified monotone constraint is close to a free win.** Telling LightGBM only that output decreases with AT leaves the random-split RMSE unchanged (3.11 vs 3.09) and lowers the hot-day RMSE to 4.48. Constraining every feature by the sign of its correlation gives the best hot-day score (4.37), but it costs 1 MW of accuracy everywhere else. That's the confounding from the previous point at work.
+- **Conformal intervals work as advertised, until the distribution shifts.** Raw LightGBM quantile regression covers only 75% of test points when asked for 90%. Split conformal fixes this (89.6%), with an interval about ±4.7 MW wide. On the hot-day split, coverage falls to around 64% for every method.
 
-<br/>
+## Results
 
-```
-🌡️  Temperature  ──┐
-💨  Exhaust Vacuum ──┤   ┌────────────────────────┐   ⚡  468.42 MW
-🌬️  Pressure      ──┼──▶│   ML Ensemble Engine   │──▶  95% CI [465.0, 471.8]
-💧  Humidity      ──┘   └────────────────────────┘   📊  SHAP Explained
-```
+All numbers below are produced by the scripts in `experiments/`. Raw outputs are in `results/` and plots are in `figures/`.
 
-</div>
+### 1. Benchmark (5×2 CV, 9,527 rows after removing duplicates)
 
----
+| Model | RMSE (MW) | MAE (MW) | R² |
+|---|---|---|---|
+| **LightGBM** | **3.234 ± 0.060** | 2.306 | 0.964 |
+| XGBoost | 3.239 ± 0.070 | 2.312 | 0.964 |
+| HistGradientBoosting | 3.246 ± 0.061 | 2.305 | 0.964 |
+| Random forest | 3.410 ± 0.062 | 2.459 | 0.960 |
+| Extra trees | 3.443 ± 0.076 | 2.455 | 0.959 |
+| Bagged trees (≈ paper's BREP) | 3.710 ± 0.059 | 2.701 | 0.953 |
+| kNN (k = 7) | 3.861 ± 0.076 | 2.817 | 0.949 |
+| MLP (64-64) | 3.958 ± 0.074 | 2.987 | 0.946 |
+| SVR (RBF) | 4.020 ± 0.065 | 2.988 | 0.944 |
+| Polynomial (deg 3) + ridge | 4.174 ± 0.063 | 3.245 | 0.940 |
+| Polynomial (deg 2) + ridge | 4.269 ± 0.061 | 3.362 | 0.937 |
+| Linear regression | 4.562 ± 0.049 | 3.628 | 0.928 |
+| *Tüfekci (2014), BREP* | *3.787* | *2.818* | — |
 
-## 🗂️ Table of Contents
+![benchmark](figures/benchmark_rmse.png)
 
-1. [Project Overview](#-project-overview)
-2. [Architecture](#-architecture)
-3. [Dataset](#-dataset)
-4. [Models & Results](#-models--results)
-5. [Quick Start](#-quick-start)
-6. [Project Structure](#-project-structure)
-7. [EDA Highlights](#-eda-highlights)
-8. [Model Explainability (SHAP)](#-model-explainability-shap)
-9. [REST API](#-rest-api)
-10. [Streamlit Dashboard](#-streamlit-dashboard)
-11. [Testing](#-testing)
-12. [CI/CD Pipeline](#-cicd-pipeline)
-13. [Roadmap](#-roadmap)
-14. [Contributing](#-contributing)
-15. [License](#-license)
-16. [Citation](#-citation)
+My bagged-tree baseline lands at 3.71, close to the paper's 3.79 for the same kind of model. I take that as a sanity check that the protocol matches. Significance uses Alpaydin's combined 5×2cv F-test (`results/benchmark_ftests.csv`). I picked it over a plain paired t-test on CV folds because that t-test is known to be overconfident.
 
----
+The ± values are standard deviations across the 10 folds. Note that an R² around 0.96 is the realistic ceiling for this dataset. If you see 0.99 reported for it, check whether there was leakage.
 
-## 🔬 Project Overview
+### 2. Physics-informed features
 
-Combined Cycle Power Plants (CCPP) use **gas turbines + steam turbines** to generate electricity at ~60% efficiency. Accurate **energy output prediction** enables:
+I added moist-air density ρ, from the ideal gas law plus the Magnus formula for vapour pressure (`ccpp/features.py`), and the water-vapour partial pressure. Gas-turbine power roughly scales with intake mass flow, and mass flow scales with ρ.
 
-| Benefit | Impact |
-|---------|--------|
-| ⚡ Grid load balancing | Prevents brownouts and overloads |
-| 💰 Fuel cost optimisation | Saves millions annually per plant |
-| 🔧 Predictive maintenance | Reduces unexpected downtime |
-| 🌿 Carbon reduction | Optimises combustion efficiency |
-| 📈 Revenue forecasting | Better energy market bidding |
+| Model | RMSE raw | RMSE + physics | Change | p |
+|---|---|---|---|---|
+| Linear | 4.562 | 4.377 | −4.1% | 0.0003 |
+| Poly-2 ridge | 4.269 | 4.216 | −1.2% | <0.001 |
+| Poly-3 ridge | 4.174 | 4.116 | −1.4% | 0.0006 |
+| kNN | 3.861 | 3.812 | −1.3% | 0.012 |
+| MLP | 3.958 | 3.946 | −0.3% | 0.56 |
+| Random forest | 3.410 | 3.536 | **+3.7%** | <0.001 |
+| LightGBM | 3.234 | 3.260 | +0.8% | 0.025 |
 
-This project delivers a **production-ready ML system** covering the complete data science lifecycle:
+So domain features are useful when the model can't easily build the interaction itself. They don't help boosted trees, which already find it.
 
-```
-Raw Sensor Data → EDA → Feature Engineering → 7 Models → Ensemble →
-SHAP Explainability → REST API → Streamlit Dashboard → Docker → CI/CD
-```
+### 3. What the model learned
 
----
+Permutation importance on held-out data: shuffling AT raises RMSE by 17.2 MW, V by 3.3, AP by 1.0, RH by 0.9. The average partial-dependence slope for AT is about **−1.9 MW per °C**. The curve is close to linear across the whole range:
 
-## 🏗️ Architecture
+![pdp](figures/partial_dependence.png)
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                   POWER PLANT ML SYSTEM                         │
-│                                                                 │
-│  ┌──────────┐   ┌──────────┐   ┌─────────────────────────────┐ │
-│  │ Sensor   │──▶│   EDA    │──▶│    Feature Engineering      │ │
-│  │  Data    │   │ Pipeline │   │  (5 physics-based features) │ │
-│  └──────────┘   └──────────┘   └──────────────┬──────────────┘ │
-│                                               │                │
-│                    ┌──────────────────────────▼─────────────┐  │
-│                    │              Model Zoo                  │  │
-│                    │  Ridge · Lasso · ElasticNet             │  │
-│                    │  RandomForest · GBM                     │  │
-│                    │  ★ XGBoost · LightGBM                   │  │
-│                    │  🏅 Stacking Ensemble (best)            │  │
-│                    └──────────────┬─────────────────────────┘  │
-│                                   │                            │
-│          ┌────────────────────────▼───────────────────────┐    │
-│          │           SHAP Explainability                  │    │
-│          │  Beeswarm · Bar · Dependence · Waterfall       │    │
-│          └──────────────────┬─────────────────────────────┘    │
-│                             │                                  │
-│     ┌───────────────────────▼──────────────────────────────┐   │
-│     │                  Deployment Layer                    │   │
-│     │  FastAPI REST  │  Streamlit Dashboard  │  Docker     │   │
-│     └──────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-```
+The RH and V panels are the interesting ones. Neither looks anything like its raw correlation, which is why I didn't trust the correlation table when choosing monotone constraints.
 
----
+### 4. Extrapolation to hot days
 
-## 📊 Dataset
+Training on AT ≤ 26.8 °C (7,622 rows) and testing on hotter hours (1,905 rows), compared with a random 80/20 split of the same size:
 
-**UCI Combined Cycle Power Plant Dataset**
-- **Source**: [UCI ML Repository #294](https://archive.uci.edu/dataset/294/combined+cycle+power+plant)
-- **Period**: 2006–2011 (6 years of hourly readings)
-- **Size**: 9,568 samples × 5 columns
+| Model | RMSE random | RMSE hot | Mean bias on hot (MW) |
+|---|---|---|---|
+| LightGBM, monotone on all (naive) | 4.102 | **4.374** | −0.21 |
+| LightGBM, monotone on AT only | 3.105 | 4.481 | +1.72 |
+| LightGBM | **3.092** | 4.746 | +2.38 |
+| Poly-3 ridge | 4.215 | 4.747 | −0.73 |
+| Random forest | 3.299 | 4.950 | +2.79 |
+| MLP | 3.929 | 4.998 | −1.84 |
+| Linear + physics | 4.414 | 5.132 | −2.07 |
+| kNN | 3.743 | 5.916 | +3.37 |
+| Linear | 4.602 | 6.241 | −3.96 |
 
-| Feature | Symbol | Unit | Range | Physics role |
-|---------|--------|------|-------|--------------|
-| Ambient Temperature | AT | °C | 1.81 – 37.11 | Affects gas turbine inlet air density |
-| Exhaust Vacuum | V | cm Hg | 25.36 – 81.56 | Steam turbine back-pressure |
-| Ambient Pressure | AP | mbar | 992.89 – 1033.30 | Air density → combustion mass flow |
-| Relative Humidity | RH | % | 25.56 – 100.16 | Moisture → minor efficiency change |
-| **Energy Output** | **PE** | **MW** | **420.26 – 495.76** | **Target variable** |
+![extrapolation](figures/extrapolation_bias.png)
 
-> 📥 **Dataset**: `data/ccpp_data.csv` (included) — or run `python scripts/download_data.py` for the original UCI file.
+The tree-based models over-predict more and more as it gets hotter, and the smooth models (linear, MLP) under-predict. The polynomial model stays roughly unbiased until about 34 °C. If I were deploying this, I'd use the AT-constrained LightGBM and flag any input outside the training range (`predict.py` does that).
 
----
+### 5. Prediction intervals (target 90%)
 
-## 🏆 Models & Results
+| Setting | Method | Coverage | Mean width (MW) |
+|---|---|---|---|
+| random split | LightGBM quantile regression, uncalibrated | 0.754 | 8.36 |
+| random split | Split conformal | 0.896 | 9.41 |
+| random split | CQR | 0.900 | 11.05 |
+| hot-day shift | Split conformal | 0.640 | 9.31 |
+| hot-day shift | CQR | 0.654 | 9.78 |
 
-All models evaluated on a **held-out 20% test set** (1,914 samples) with 5-fold CV:
+![coverage](figures/interval_coverage_by_AT.png)
 
-| Model | RMSE (MW) | MAE (MW) | R² | CV R² (±std) |
-|-------|-----------|----------|-----|--------------|
-| Ridge Regression | 8.1892 | 6.9472 | 0.8747 | 0.876 ± 0.001 |
-| Lasso Regression | 8.1892 | 6.9473 | 0.8747 | 0.876 ± 0.001 |
-| ElasticNet | 8.1892 | 6.9473 | 0.8747 | 0.876 ± 0.001 |
-| Random Forest | 1.9566 | 1.2440 | 0.9928 | 0.993 ± 0.0002 |
-| **Gradient Boosting** ⭐ | **1.8758** | **1.2230** | **0.9934** | **0.994 ± 0.0001** |
-| XGBoost | 2.0150 | 1.4160 | 0.9924 | 0.993 ± 0.0001 |
-| LightGBM | 1.8874 | 1.2371 | 0.9933 | 0.994 ± 0.0002 |
-| **Stacking Ensemble** 🏅 | **1.8604** | **1.2238** | **0.9935** | — |
+CQR was supposed to give adaptive, narrower intervals, but here it came out wider than plain split conformal. My reading is that the noise is fairly homoscedastic in this dataset, so there's nothing for the adaptive version to exploit. Coverage is also lowest in the hottest quintile even on the random split, which fits the extrapolation results.
 
-> ⭐ **Best single model**: Gradient Boosting — R² = 0.9934, RMSE = 1.876 MW  
-> 🏅 **Best overall**: Stacking Ensemble — R² = 0.9935, RMSE = 1.860 MW
+## Running it
 
-The Stacking Ensemble combines RF + GBM + XGBoost + LightGBM with a Ridge meta-learner for the best generalisation.
-
----
-
-## 🚀 Quick Start
-
-### Prerequisites
-```
-Python >= 3.9
-```
-
-### 1 · Clone
-```bash
-git clone https://github.com/Aranya2801/Power-Plant-Energy-Output.git
-cd Power-Plant-Energy-Output
-```
-
-### 2 · Install
 ```bash
 pip install -r requirements.txt
+
+python experiments/01_eda.py              # stats, correlations, VIF
+python experiments/02_benchmark.py        # ~10 min on a laptop
+python experiments/03_physics_features.py
+python experiments/04_extrapolation.py
+python experiments/05_uncertainty.py
+python experiments/06_interpretation.py   # PDP/ICE is slow, ~8 min
+
+pytest                                    # unit tests
+
+python predict.py --at 25 --v 60 --ap 1012 --rh 70
 ```
 
-### 3 · Generate Dataset
-```bash
-# Option A: included dataset (run to regenerate)
-python data/generate_dataset.py
-
-# Option B: original UCI dataset
-python scripts/download_data.py
-```
-
-### 4 · Run Full Pipeline
-```bash
-# EDA + train all 7 models + SHAP + save artifacts
-python scripts/run_pipeline.py
-```
-
-### 5 · Launch Dashboard
-```bash
-streamlit run src/api/dashboard.py
-# Open: http://localhost:8501
-```
-
-### 6 · Start REST API
-```bash
-uvicorn src.api.main:app --reload --port 8000
-# Swagger docs: http://localhost:8000/docs
-```
-
-### 7 · Docker (All-in-one)
-```bash
-docker-compose up
-# API:       http://localhost:8000
-# Dashboard: http://localhost:8501
-```
-
----
-
-## 📁 Project Structure
+Example output:
 
 ```
-Power-Plant-Energy-Output/
-│
-├── 📂 data/
-│   ├── ccpp_data.csv              # Dataset (9,568 rows)
-│   ├── generate_dataset.py        # Regenerates ccpp_data.csv
-│   ├── best_model.pkl             # Best trained model
-│   ├── ensemble_model.pkl         # Stacking ensemble
-│   ├── all_models.pkl             # All 7 trained models
-│   ├── scaler.pkl                 # StandardScaler (for linear models)
-│   └── model_results.json         # RMSE / MAE / R² for all models
-│
-├── 📂 notebooks/
-│   ├── 01_EDA.ipynb               # Distributions, correlations, Q-Q plots
-│   ├── 02_Feature_Engineering.ipynb  # Physics features + pipeline
-│   ├── 03_Model_Training.ipynb    # Train + evaluate all 7 models
-│   ├── 04_Hyperparameter_Tuning.ipynb  # Optuna Bayesian search
-│   ├── 05_SHAP_Explainability.ipynb   # Beeswarm, waterfall, dependence
-│   └── 06_Deployment_Demo.ipynb   # End-to-end predict + explain + API
-│
-├── 📂 src/
-│   ├── 📂 models/
-│   │   ├── train.py               # Training orchestrator
-│   │   ├── evaluate.py            # Metrics + publication-quality plots
-│   │   ├── predict.py             # Inference + SHAP explanation
-│   │   ├── ensemble.py            # Blending + WeightedAverage ensembles
-│   │   └── hyperparameter_tune.py # Optuna tuning for XGB + LGB
-│   │
-│   ├── 📂 utils/
-│   │   ├── data_loader.py         # Load, validate, clean, split
-│   │   ├── preprocessor.py        # CCPPFeatureEngineer + sklearn pipelines
-│   │   └── logger.py              # Structured logging
-│   │
-│   ├── 📂 visualization/
-│   │   ├── eda_plots.py           # Distributions, heatmaps, pairplots
-│   │   ├── model_plots.py         # Actual vs predicted, residuals, CV boxplot
-│   │   └── shap_plots.py          # All SHAP visualisations
-│   │
-│   └── 📂 api/
-│       ├── main.py                # FastAPI application (6 endpoints)
-│       ├── schemas.py             # Pydantic request/response models
-│       └── dashboard.py           # Streamlit dashboard (5 pages)
-│
-├── 📂 tests/
-│   ├── test_data_loader.py        # 5 tests — data loading & validation
-│   ├── test_preprocessor.py       # 11 tests — feature engineering
-│   ├── test_models.py             # 5 tests — metrics & ensembles
-│   └── test_api.py                # 6 tests — API endpoints
-│
-├── 📂 configs/
-│   ├── model_config.yaml          # All model hyperparameters
-│   └── pipeline_config.yaml       # Pipeline settings
-│
-├── 📂 scripts/
-│   ├── run_pipeline.py            # Full end-to-end pipeline
-│   ├── download_data.py           # UCI data downloader
-│   └── generate_report.py        # Auto Markdown + PDF report
-│
-├── 📂 reports/figures/            # 13 auto-generated publication plots
-├── 📂 docs/
-│   ├── architecture.md            # System design & physics background
-│   └── api_reference.md          # Full API documentation
-│
-├── 📂 .github/workflows/ci.yml   # GitHub Actions: lint→test→build→scan
-│
-├── requirements.txt
-├── requirements-dev.txt
-├── Dockerfile
-├── docker-compose.yml
-├── setup.py  ·  pyproject.toml
-├── .pre-commit-config.yaml
-├── .gitignore
-├── CONTRIBUTING.md  ·  CHANGELOG.md
-└── LICENSE (MIT)
+  AT    V     AP   RH  PE_pred  lo_90  hi_90  outside_train_range
+25.0 60.0 1012.0 70.0    444.5 439.09 448.06                False
 ```
 
----
-
-## 🔍 EDA Highlights
-
-Key Pearson correlations with **PE (Energy Output)**:
+## Layout
 
 ```
-AT  →  PE :  −0.938  ████████████████████████████████ (strongest)
-V   →  PE :  −0.866  ████████████████████████
-AP  →  PE :  +0.511  ██████████████
-RH  →  PE :  −0.388  ███████████
+ccpp/            data loading, physics features, models, 5x2cv + F-test, conformal
+experiments/     one script per question above
+results/         csv outputs of the experiments
+figures/         plots
+tests/           pytest
+predict.py       small CLI
+data/            original UCI xlsx
 ```
 
-**Physics insight**: As ambient temperature rises, gas turbine inlet air density drops → less oxygen per kg → lower combustion efficiency → reduced power output. This explains the dominant negative correlation with AT.
+## Notes and limitations
 
----
+- The file contains **41 exact duplicate rows**. I drop them (`load_ccpp(drop_duplicates=False)` keeps them). The paper didn't, so the comparison with it is close but not perfectly like for like.
+- The rows are **shuffled and have no timestamps**, so this can't be framed as time-series forecasting. Lag features, LSTMs and similar aren't possible with this data.
+- Hyperparameters were set by hand on one random split rather than by nested CV. The effect on the ranking is probably small (the top three are within 0.01 MW of each other), but strictly the best numbers are slightly optimistic.
+- "Hot days" here means the top 20% of hours by temperature. That's a proxy for distribution shift, not a real deployment test on a different year or plant.
+- The data covers a single plant. I wouldn't expect the absolute numbers to transfer, although the AT slope is in the range you'd expect for a gas turbine.
 
-## 🧠 Model Explainability (SHAP)
+## Ideas I haven't tried yet
 
-SHAP (SHapley Additive exPlanations) attributes each prediction using game-theory-grounded Shapley values.
+- Physics-based residual model: a simple thermodynamic model of the plant, with boosting fitted only to the residuals. This should extrapolate better than either part alone.
+- Weighted / adaptive conformal methods designed for covariate shift (e.g. Tibshirani et al., 2019).
+- Shape-constrained GAMs (EBM / pyGAM), as an interpretable alternative to the monotone LightGBM.
 
-### Global Feature Importance (Mean |SHAP|)
+## References
 
-```
-AT  ████████████████████████████████  ~4.8 MW  (58% of attribution)
-V   ████████████████████              ~2.4 MW  (29%)
-AP  ████████████                      ~0.9 MW  (11%)
-RH  ████████                          ~0.2 MW  ( 2%)
-```
+- P. Tüfekci, *Prediction of full load electrical power output of a base load operated combined cycle power plant using machine learning methods*, Int. J. Electrical Power & Energy Systems 60 (2014) 126–140.
+- H. Kaya, P. Tüfekci, S. F. Gürgen, *Local and global learning methods for predicting power of a combined gas & steam turbine*, ICETCEE 2012.
+- E. Alpaydin, *Combined 5×2 cv F test for comparing supervised classification learning algorithms*, Neural Computation 11 (1999).
+- Y. Romano, E. Patterson, E. Candès, *Conformalized quantile regression*, NeurIPS 2019.
+- Dataset: [UCI ML Repository #294](https://archive.ics.uci.edu/dataset/294/combined+cycle+power+plant)
 
-### Key SHAP Insights
-
-| Feature | Direction | Effect | Physics |
-|---------|-----------|--------|---------|
-| AT ↑ 10°C | PE ↓ ~20 MW | Very strong negative | Dense-air loss in Brayton cycle |
-| V ↑ 20 cm Hg | PE ↓ ~10 MW | Strong negative | Steam turbine backpressure |
-| AP ↑ 20 mbar | PE ↑ ~5 MW | Moderate positive | Denser intake air |
-| RH ↑ 30% | PE ↓ ~1 MW | Weak negative | Moisture reduces combustion |
-
----
-
-## 🌐 REST API
-
-The FastAPI app exposes **6 endpoints** with full Pydantic validation and automatic OpenAPI docs:
-
-```
-GET  /                     → Health check
-GET  /info                 → Model metadata + performance stats
-POST /predict              → Single prediction + confidence interval
-POST /predict/batch        → Batch predictions (up to 1,000)
-GET  /features/importance  → Feature importance scores
-POST /predict/explain      → Prediction + SHAP contributions
-```
-
-### Example
-
-```bash
-curl -X POST "http://localhost:8000/predict" \
-     -H "Content-Type: application/json" \
-     -d '{"AT": 20.5, "V": 55.3, "AP": 1013.5, "RH": 75.2}'
-```
-
-```json
-{
-  "prediction_mw": 434.72,
-  "confidence_interval": [431.32, 438.12],
-  "capacity_utilisation_pct": 19.2,
-  "model_version": "1.0.0",
-  "timestamp": "2025-05-25T10:30:00Z",
-  "input_features": {"AT": 20.5, "V": 55.3, "AP": 1013.5, "RH": 75.2}
-}
-```
-
----
-
-## 📱 Streamlit Dashboard
-
-The dashboard (`src/api/dashboard.py`) has **5 fully interactive pages**:
-
-| Page | Features |
-|------|---------|
-| 🔮 **Live Prediction** | 4 sensor sliders, gauge chart, CI display, capacity % |
-| 📊 **Data Explorer** | Raw data table, distributions, correlations, scatter (4 tabs) |
-| 🏆 **Model Comparison** | Ranked table, interactive R²/RMSE/MAE bar charts |
-| 🧠 **SHAP Explainability** | Beeswarm, dependence, waterfall plots — fully interactive |
-| 🌡️ **Scenario Analysis** | 6 pre-built scenarios + sensitivity sweep |
-
----
-
-## 🧪 Testing
-
-```bash
-# Full test suite with coverage
-pytest tests/ -v --cov=src --cov-report=html
-
-# Individual modules
-pytest tests/test_preprocessor.py -v   # 11 tests
-pytest tests/test_data_loader.py  -v   # 5 tests
-pytest tests/test_models.py       -v   # 5 tests
-pytest tests/test_api.py          -v   # 6 tests (requires FastAPI)
-```
-
-**Current status**: ✅ **24 passed**, 6 skipped (API tests — require `pip install fastapi httpx`)
-
----
-
-## 🔄 CI/CD Pipeline
-
-GitHub Actions (`.github/workflows/ci.yml`):
-
-```
-Push / PR
-  └─▶ 🔍 Lint (flake8 + isort)
-  └─▶ 🖤 Format check (black)
-  └─▶ 🧪 Tests on Python 3.9, 3.10, 3.11 (matrix)
-  └─▶ 📊 Coverage report (Codecov)
-  └─▶ 🐳 Docker build (main branch only)
-  └─▶ 🔒 Security scan (bandit + safety)
-```
-
----
-
-## 🗺️ Roadmap
-
-- [x] 7-model comparison pipeline
-- [x] Stacking + Blending ensembles
-- [x] SHAP explainability (global + local)
-- [x] FastAPI REST API (6 endpoints)
-- [x] Streamlit dashboard (5 interactive pages)
-- [x] Docker + docker-compose
-- [x] GitHub Actions CI/CD
-- [x] 24-test pytest suite
-- [x] Optuna hyperparameter tuning
-- [ ] LSTM / Temporal Fusion Transformer (time-series)
-- [ ] MLflow experiment tracking
-- [ ] Kubernetes Helm chart
-- [ ] Real-time sensor data ingestion (MQTT / Kafka)
-- [ ] Multi-plant federated learning
-
----
-
-## 🤝 Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-```bash
-git checkout -b feature/your-feature
-# make changes
-pytest tests/ -v
-git commit -m "feat: your feature description"
-git push origin feature/your-feature
-# open a Pull Request
-```
-
----
-
-## 📜 Citation
-
-```bibtex
-@software{aranya2801_powerplant_2025,
-  author  = {Aranya},
-  title   = {Power-Plant-Energy-Output: Advanced ML System for CCPP Prediction},
-  year    = {2025},
-  url     = {https://github.com/Aranya2801/Power-Plant-Energy-Output},
-  version = {1.0.0},
-  license = {MIT}
-}
-
-@article{tufekci2014prediction,
-  title   = {Prediction of full load electrical power output of a base load
-             operated combined cycle power plant using machine learning methods},
-  author  = {T{\"u}fekci, P{\i}nar},
-  journal = {International Journal of Electrical Power \& Energy Systems},
-  volume  = {60}, pages = {126--140}, year = {2014}
-}
-```
-
----
-
-## 📄 License
-
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
-
----
-
-<div align="center">
-
-**Built with ❤️ by [Aranya](https://github.com/Aranya2801)**
-
-⭐ **Star this repo** if you found it useful!
-
-[🐛 Report Bug](https://github.com/Aranya2801/Power-Plant-Energy-Output/issues) · [✨ Request Feature](https://github.com/Aranya2801/Power-Plant-Energy-Output/issues) · [💬 Discussions](https://github.com/Aranya2801/Power-Plant-Energy-Output/discussions)
-
-</div>
+MIT licence. Aranya Ghosh

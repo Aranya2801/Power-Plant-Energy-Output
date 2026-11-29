@@ -1,25 +1,17 @@
-[build-system]
-requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.backends.legacy:build"
+[project]
+name = "ccpp"
+version = "0.2.0"
+description = "Predicting the net output of a combined cycle power plant from ambient conditions"
+authors = [{ name = "Aranya Ghosh" }]
+requires-python = ">=3.10"
+license = { text = "MIT" }
 
-[tool.black]
-line-length = 100
-target-version = ["py39", "py310", "py311"]
-include = '\.pyi?$'
-exclude = '''/(\.eggs|\.git|\.venv|build|dist)/'''
-
-[tool.isort]
-profile = "black"
-line_length = 100
-known_first_party = ["src"]
+[tool.setuptools]
+packages = ["ccpp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-python_files = ["test_*.py"]
-python_functions = ["test_*"]
-addopts = "-v --tb=short"
+pythonpath = ["."]
 
-[tool.mypy]
-python_version = "3.11"
-ignore_missing_imports = true
-strict = false
+[tool.ruff]
+line-length = 100
